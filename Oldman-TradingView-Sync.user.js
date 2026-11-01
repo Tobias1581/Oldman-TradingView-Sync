@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Oldman TradingView Sync & Export
-// @version      4.087
+// @version      4.100
 // @description  Alarm Sync + cTrader Export/Import
 // @author       Patrick Borger feat. Tobias Lorenz
 // @match        https://*.tradingview.com/*
@@ -1481,7 +1481,7 @@
     }
 
     function reverseBlockFilterModeLong(val) {
-        // TradingView zeigt 'None' unübersetzt (bis 4.086 stand hier „Ohne“ → Import konnte den Blockfilter nie ausschalten)
+        // TradingView zeigt 'None' unübersetzt (vor 4.1 stand hier „Ohne“ → Import konnte den Blockfilter nie ausschalten)
         const modes = ["None", "Below Fast", "Below Slow", "Below Any", "Below Both", "Between Fast&Slow"];
         return modes[val] ?? "None";
     }
