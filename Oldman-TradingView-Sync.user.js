@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Oldman TradingView Sync & Export
-// @version      4.100
+// @version      4.101
 // @description  Alarm Sync + cTrader Export/Import
 // @author       Patrick Borger feat. Tobias Lorenz
 // @match        https://*.tradingview.com/*
@@ -898,6 +898,21 @@
         return '4.0';
     }
 
+    // Version für Nutzertexte (Dateiname, Pop-ups), z. B. "v4.1". Die Familien-Kennung oben
+    // ('3.1'/'4.0') bleibt intern – sie steht als _cbotVersion in der .cbotset und wird beim Import verglichen.
+    function tvDisplayVersion(tv) {
+        const ver = String(tv["Skript-Version"] || "").trim();
+        if (/^v\d/.test(ver)) return ver;
+        return detectTvVersion(tv) === '3.1' ? 'v3.1' : 'v4.x';
+    }
+
+    // Passender Bot zur Strategie-Version: v3.x → 3.14, v4.1 → 4.x, v5.1 → 5.x
+    function botFitText(tvShown) {
+        const m = /^v(\d+)\./.exec(tvShown);
+        if (!m || m[1] === '3') return 'Oldman Trader v3.14';
+        return `Oldman Trader ${m[1]}.x`;
+    }
+
     // ============================================================
     //  CTRADER EXPORT - BASE PARAMETERS
     //  Enthält alle Felder für v3.14 und v4.0
@@ -1392,7 +1407,8 @@
 
             const tvVer = detectTvVersion(tv);
             const targetBotVer = tvVer === '3.1' ? '3.14' : '4.0';
-            log(`Detected TiL version: ${tvVer} → target cBot: v${targetBotVer}`);
+            const tvShown = tvDisplayVersion(tv);
+            log(`Detected TiL version: ${tvVer} (${tvShown}) → target cBot: v${targetBotVer}`);
 
             // Mitschreiben, welche Felder die Zuordnung sucht, die es in diesem Skript nicht gibt
             exportIssues = { missing: new Set(), unreadable: [] };
@@ -1423,7 +1439,7 @@
                 Parameters: parameters,
                 TradingView: {
                     Hinweis: "Sicherung aller TradingView-Felder fuer cT Import (Oldman TradingView Sync). Wird vom Bot nicht gelesen.",
-                    Strategie: tv["Skript-Version"] || `v${tvVer}`,
+                    Strategie: tvShown,
                     Gesichert: new Date().toISOString(),
                     Felder: allFields
                 }
@@ -1439,7 +1455,9 @@
             const sym = cbotset.Chart.Symbol || "unknown";
             const per = cbotset.Chart.Period || "h1";
             const brokerTag = broker === "Andere" ? "" : ` (${broker})`;
-            const filename = `Oldman Strategie v${targetBotVer}, ${sym} ${per}${brokerTag}.cbotset`;
+            const now = new Date();
+            const dateTag = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+            const filename = `Oldman Strategie ${tvShown}, ${sym} ${String(per).toUpperCase()}${brokerTag} ${dateTag}.cbotset`.replace(/[\\/:*?"<>|]/g, "_");
             a.download = filename;
 
             log(`Downloading: ${filename}`);
@@ -1449,7 +1467,7 @@
             URL.revokeObjectURL(url);
 
             log("=== CTRADER EXPORT COMPLETE ===");
-            alert(`✓ cTrader Export erfolgreich!\n\nDatei: ${filename}\n📌 Diese Datei ist für Oldman Trader v${targetBotVer}\n💾 Zusätzlich gesichert: ${Object.keys(allFields).length} TradingView-Felder für cT Import (ohne Schließzeiten)\n🏦 Broker: ${brokerLabel} – Symbol in der Datei: ${sym}\n   Falsch? Erneut \"cT Export\" klicken und anderen Broker wählen.\n   Heißt das Symbol bei dir anders: Instanz auf dem richtigen Chart anlegen\n   und die Datei dort über \"Parameter laden\" einspielen.\n\n⚠ Bitte manuell in cTrader setzen:\n- Wochenende Schließzeit\n- Abend Schließzeit\n- US-Halbtage Schließzeit\n→ Format HH:MM:SS, reale Schließzeit (nicht Kerzenzeit!)
+            alert(`✓ cTrader Export erfolgreich!\n\nDatei: ${filename}\n📌 Erstellt mit Strategie ${tvShown} – passt zu ${botFitText(tvShown)}\n💾 Zusätzlich gesichert: ${Object.keys(allFields).length} TradingView-Felder für cT Import (ohne Schließzeiten)\n🏦 Broker: ${brokerLabel} – Symbol in der Datei: ${sym}\n   Falsch? Erneut \"cT Export\" klicken und anderen Broker wählen.\n   Heißt das Symbol bei dir anders: Instanz auf dem richtigen Chart anlegen\n   und die Datei dort über \"Parameter laden\" einspielen.\n\n⚠ Bitte manuell in cTrader setzen:\n- Wochenende Schließzeit\n- Abend Schließzeit\n- US-Halbtage Schließzeit\n→ Format HH:MM:SS, reale Schließzeit (nicht Kerzenzeit!)
 
 ℹ Beim Laden in cTrader erscheint „Parameterwarnung … enthält keine Werte“:
    „Weiter“ klicken – Lizenz, Konto, Risiko, Telegram usw. bleiben wie in cTrader.` +
@@ -1761,14 +1779,15 @@
                     // TiL-Version aus dem geöffneten Dialog erkennen
                     const currentTv = extractSettings(modal);
                     const tvVer = detectTvVersion(currentTv);
-                    log(`Detected TiL version for import: ${tvVer}`);
+                    const curShown = tvDisplayVersion(currentTv);
+                    log(`Detected TiL version for import: ${tvVer} (${curShown})`);
 
                     // cBot-Version aus der Datei erkennen und auf Mismatch prüfen
                     const botVer = detectVersion(cbotset.Parameters);
                     log(`Detected cBot version in file: ${botVer}`);
                     const expectedBotVer = tvVer === '3.1' ? '3.14' : '4.0';
                     if (botVer !== expectedBotVer) {
-                        alert(`⚠ Versionskonflikt!\n\nDu verwendest Strategie-Familie v${tvVer}, aber die Datei stammt von Oldman Trader v${botVer}.\n\nErlaubte Kombinationen:\n• Strategie v3.1  →  Oldman Trader v3.14\n• Strategie v4.x/v5.x (Oldman Strategie TiL)  →  Oldman Trader v4.x/v5.x\n\nBitte passende Datei laden.`);
+                        alert(`⚠ Versionskonflikt!\n\nDu verwendest Strategie ${curShown}, aber die Datei stammt ${botVer === '3.14' ? 'vom alten Oldman Trader 3.14' : 'vom Oldman Trader 4.x/5.x'}.\n\nErlaubte Kombinationen:\n• Strategie v3.1  →  Oldman Trader v3.14\n• Strategie v4.x/v5.x (Oldman Strategie TiL)  →  Oldman Trader v4.x/v5.x\n\nBitte passende Datei laden.`);
                         resolve(0);
                         return;
                     }
@@ -1880,7 +1899,16 @@
                           formatIssueList(failed.map(f => `${f.Feld} = ${f.Wert} (${f.Status.includes("GEFUNDEN") ? "Feld nicht gefunden" : "nicht übernommen"})`))
                         : "";
                     if (snap && typeof snap === "object") {
-                        alert(`✓ cTrader Import erfolgreich!\n\n${imported} Settings wurden übertragen – inklusive der TradingView-Sicherung aus der Datei (z. B. Backtest-Zeitraum, Anzeige).\nWerte aus cTrader haben Vorrang vor der Sicherung.` +
+                        // Herkunft der Datei (seit 4.1 im Abschnitt "TradingView" gespeichert)
+                        const fileStrat = typeof cbotset.TradingView.Strategie === "string" ? cbotset.TradingView.Strategie.trim() : "";
+                        const savedAt = new Date(cbotset.TradingView.Gesichert || "");
+                        const fileInfo = fileStrat
+                            ? `\n📄 Datei erstellt mit Strategie ${fileStrat}${isNaN(savedAt) ? "" : " am " + savedAt.toLocaleDateString("de-DE")}`
+                            : "";
+                        const verHint = /^v\d+\.\d/.test(fileStrat) && /^v\d+\.\d/.test(curShown) && fileStrat !== curShown
+                            ? `\nℹ Datei stammt aus ${fileStrat}, geöffnet ist ${curShown} – Felder, die es nur in einer der beiden Versionen gibt, bleiben unverändert.`
+                            : "";
+                        alert(`✓ cTrader Import erfolgreich!${fileInfo}${verHint}\n\n${imported} Settings wurden übertragen – inklusive der TradingView-Sicherung aus der Datei (z. B. Backtest-Zeitraum, Anzeige).\nWerte aus cTrader haben Vorrang vor der Sicherung.` +
                             failedText +
                             `\n\n⚠ Bitte manuell in TradingView setzen:\n- Wochenende Schließzeit (Kerze)\n- Abend Schließzeit (Kerze)\n- US-Halbtage Schließzeit (Kerze)\n→ Kerzenzeit des jeweiligen Timeframes!`);
                     } else {
