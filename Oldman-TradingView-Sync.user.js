@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Oldman TradingView Sync & Export
-// @version      4.101
+// @version      4.102
 // @description  Alarm Sync + cTrader Export/Import
 // @author       Patrick Borger feat. Tobias Lorenz
 // @match        https://*.tradingview.com/*
@@ -195,7 +195,11 @@
         "Sortierfilter: Long 20 > 50 > 200", "Short 200 > 50 > 20", "Sortierfilter: Long 10 > 20 > 50", "Short 50 > 20 > 10",
         "SL Modus", "ATR-Periode", "ATR-Multiplikator", "MA Fast Long", "MA Slow Long", "MA Fast Short", "MA Slow Short"];
     const EXPORT_ONLY_V5 = ["Dominant Engulfing Long", "Dominant Engulfing Short", "DE Lookback Long", "DE Lookback Short",
-        "DE Vergleich Long", "DE Vergleich Short", "ADX-Filter Long", "ADX-Filter Short", "ADX Periode", "ADX Minimum",
+        "DE Vergleich Long", "DE Vergleich Short",
+        "Punkte oder Prozent", "Referenzkurs",
+        "CHOP-Filter Long", "CHOP-Filter Short", "CHOP Länge", "CHOP Grenze Long", "CHOP Grenze Short"];
+    // Gab es nur bis Strategie 5.1 (in 5.2 entfernt) – fehlen sie, ist das kein Fehler
+    const ONLY_UNTIL_V51 = ["ADX-Filter Long", "ADX-Filter Short", "ADX Periode", "ADX Minimum",
         "ATR-Filter Long", "ATR-Filter Short", "ATR Periode", "ATR Min (Pts)", "ATR Max (Pts)"];
     const NEVER_TRANSFER = ["Wochenende Schließzeit (Kerze)", "Abend Schließzeit (Kerze)", "US-Halbtage Schließzeit (Kerze)"];
 
@@ -562,7 +566,7 @@
         const written = [];
 
         // Alarm hat nie 5.x-Felder (Dominant Engulfing, ADX, ATR) – nicht versuchen, nicht melden
-        const entries = Object.entries(settings).filter(([k]) => k !== '_tilVersion' && !EXPORT_ONLY_V5.includes(k));
+        const entries = Object.entries(settings).filter(([k]) => k !== '_tilVersion' && !EXPORT_ONLY_V5.includes(k) && !ONLY_UNTIL_V51.includes(k));
         const checkboxEntries = [];
         const inputEntries = [];
         const comboEntries = [];
@@ -1091,7 +1095,16 @@
             UseATRFilterS: false,
             ATRPeriod: 14,
             ATRMinPips: 0.0,
-            ATRMaxPips: 0.0
+            ATRMaxPips: 0.0,
+
+            // Punkte/Prozent + CHOP (Strategie 5.2, Bot ab 5.3; ältere Bots kennen die Werte nicht)
+            SizeUnit: 0,
+            ReferencePrice: 50000.0,
+            UseCHOPFilterL: false,
+            UseCHOPFilterS: false,
+            CHOPPeriod: 14,
+            CHOPMaxLong: 50.0,
+            CHOPMaxShort: 50.0
         };
     }
 
@@ -1384,6 +1397,17 @@
         p.ATRMinPips    = num(tv["ATR Min (Pts)"], p.ATRMinPips);
         p.ATRMaxPips    = num(tv["ATR Max (Pts)"], p.ATRMaxPips);
 
+        // Punkte oder Prozent (0 = Punkte, 1 = Prozent – Reihenfolge wie im Bot)
+        p.SizeUnit       = /^prozent$/i.test(String(tv["Punkte oder Prozent"] || "").trim()) ? 1 : 0;
+        p.ReferencePrice = num(tv["Referenzkurs"], p.ReferencePrice);
+
+        // CHOP
+        p.UseCHOPFilterL = bool(tv["CHOP-Filter Long"]);
+        p.UseCHOPFilterS = bool(tv["CHOP-Filter Short"]);
+        p.CHOPPeriod     = num(tv["CHOP Länge"], p.CHOPPeriod);
+        p.CHOPMaxLong    = num(tv["CHOP Grenze Long"], p.CHOPMaxLong);
+        p.CHOPMaxShort   = num(tv["CHOP Grenze Short"], p.CHOPMaxShort);
+
         return p;
     }
 
@@ -1415,7 +1439,7 @@
             const isV4 = String(tv["Skript-Version"] || "").startsWith("v4");
             const tvTracked = new Proxy(tv, {
                 get(t, k) {
-                    if (typeof k === "string" && !(k in t) && !EXPORT_OPTIONAL.includes(k) && !(isV4 && EXPORT_ONLY_V5.includes(k))) exportIssues.missing.add(k);
+                    if (typeof k === "string" && !(k in t) && !EXPORT_OPTIONAL.includes(k) && !ONLY_UNTIL_V51.includes(k) && !(isV4 && EXPORT_ONLY_V5.includes(k))) exportIssues.missing.add(k);
                     return t[k];
                 }
             });
@@ -1742,6 +1766,16 @@
         tv["ATR Min (Pts)"]      = config.ATRMinPips;
         tv["ATR Max (Pts)"]      = config.ATRMaxPips;
 
+        // Punkte/Prozent + CHOP: nur setzen, wenn die Datei sie enthält (sonst gilt die TradingView-Sicherung)
+        if (config.SizeUnit !== undefined) tv["Punkte oder Prozent"] = /^(1|prozent)$/i.test(String(config.SizeUnit)) ? "Prozent" : "Punkte";
+        const setIf = (label, v) => { if (v !== undefined) tv[label] = v; };
+        setIf("Referenzkurs", config.ReferencePrice);
+        setIf("CHOP-Filter Long", config.UseCHOPFilterL);
+        setIf("CHOP-Filter Short", config.UseCHOPFilterS);
+        setIf("CHOP Länge", config.CHOPPeriod);
+        setIf("CHOP Grenze Long", config.CHOPMaxLong);
+        setIf("CHOP Grenze Short", config.CHOPMaxShort);
+
         return tv;
     }
 
@@ -1811,8 +1845,14 @@
                     // 4.x-Skripte haben keine 5.x-Felder (Dominant Engulfing, ADX, ATR) – weder setzen noch als Fehler melden
                     if (String(currentTv["Skript-Version"] || "").startsWith("v4")) {
                         for (const key of Object.keys(merged)) {
-                            if (EXPORT_ONLY_V5.includes(key.replace(/ #\d+$/, ""))) delete merged[key];
+                            const k = key.replace(/ #\d+$/, "");
+                            if (EXPORT_ONLY_V5.includes(k) || ONLY_UNTIL_V51.includes(k)) delete merged[key];
                         }
+                    }
+                    // ADX/ATR fehlen in Strategie 5.2, Punkte/Prozent + CHOP in 5.1: ausgeschaltet → still überspringen, eingeschaltet → bleibt in der Meldung
+                    for (const key of Object.keys(merged)) {
+                        const k = key.replace(/ #\d+$/, "");
+                        if ((EXPORT_ONLY_V5.includes(k) || ONLY_UNTIL_V51.includes(k)) && currentTv[k] === undefined && merged[key] !== true && merged[key] !== "Prozent") delete merged[key];
                     }
 
                     let imported = 0;
